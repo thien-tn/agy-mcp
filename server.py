@@ -206,6 +206,9 @@ pre{background:#111;color:#ddd;padding:.8rem;overflow:auto;white-space:pre-wrap;
 <div id=codebox style="display:none">3. Dán mã xác thực:
 <input id=code autocomplete=off><button id=send>Gửi mã</button>
 <p class=warn>Chỉ dùng mã lấy từ link ở trên (phiên <b id=sid2></b>). Bấm "Làm lại" sẽ tạo link mới và link cũ hết hiệu lực.</p></div>
+<hr>
+<button id=usage>Kiểm tra quota</button>
+<button id=logout style="color:#c00">Đăng xuất agy</button>
 <p id=msg></p>
 <p>Log:</p><pre id=out></pre>
 <script>
@@ -214,7 +217,7 @@ const q='?key='+encodeURIComponent(k);
 const $=id=>document.getElementById(id);
 let cur='';
 async function api(path,extra,body){
-  const post=path!=='/admin/state';
+  const post=path!=='/admin/state'&&path!=='/admin/usage';
   const r=await fetch(path+q+(extra||''),post?{method:'POST',body:body||''}:{});
   if(!r.ok)throw new Error(path+' -> HTTP '+r.status);return r.json();}
 async function refresh(){
@@ -237,6 +240,9 @@ $('send').onclick=async()=>{
     $('msg').textContent=r.result==='ok'?'Đã gửi mã, đang xác thực...':(r.result==='stale'?'Mã thuộc link CŨ. Mở link hiện tại rồi lấy mã mới.':'Chưa có phiên đăng nhập đang chạy.');
   }catch(e){$('msg').textContent=String(e);return;}
   $('code').value='';setTimeout(refresh,2500);};
+$('usage').onclick=async()=>{$('msg').textContent='Đang lấy quota...';try{const r=await api('/admin/usage');$('out').textContent=r.output;$('msg').textContent='Quota (xem khung Log):';}catch(e){$('msg').textContent=String(e);}};
+$('logout').onclick=async()=>{if(!confirm('Đăng xuất agy? Claude sẽ không gọi được agy cho đến khi đăng nhập lại.'))return;
+  try{const r=await api('/admin/logout');$('msg').textContent='Đã đăng xuất: '+(r.output||'');}catch(e){$('msg').textContent=String(e);return;}setTimeout(refresh,1000);};
 refresh();setInterval(refresh,3000);
 </script>"""
 
@@ -272,7 +278,34 @@ async def handle_admin(scope, receive, send):
         code = (await _read_body(receive)).decode()
         res = login_code(code, qs.get("sid", [""])[0])
         return await _respond(send, 200, {"result": res})
+    if path == "/admin/usage":
+        try:
+            r = _run([AGY_BIN, "usage"], None, 60)
+            out = ANSI.sub("", (r.stdout.strip() or r.stderr.strip()) or f"exit={r.returncode}")
+        except Exception as e:
+            out = f"ERROR: {e}"
+        return await _respond(send, 200, {"output": out})
+    if path == "/admin/logout" and method == "POST":
+        try:
+            r = _run([AGY_BIN, "logout"], None, 60)
+            out = ANSI.sub("", (r.stdout.strip() or r.stderr.strip()) or f"exit={r.returncode}")
+        except Exception as e:
+            out = f"ERROR: {e}"
+        _status_cache["t"] = 0.0
+        return await _respond(send, 200, {"output": out})
     return await _respond(send, 404, {"error": "not found"})
+
+
+@mcp.tool()
+def agy_usage() -> str:
+    """Xem quota/mức dùng còn lại của tài khoản agy (agy usage)."""
+    try:
+        r = _run([AGY_BIN, "usage"], None, 60)
+    except FileNotFoundError:
+        return f"ERROR: không tìm thấy '{AGY_BIN}'"
+    except subprocess.TimeoutExpired:
+        return "ERROR: timeout"
+    return (r.stdout.strip() or r.stderr.strip()) or f"exit={r.returncode}"
 
 
 def _asgi_with_auth():
