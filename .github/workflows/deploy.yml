@@ -42,10 +42,18 @@ jobs:
             echo "App chưa có -> tạo mới"
             SERVER_UUID=$(api GET /servers | jq -r '.[0].uuid')
             PROJECT_UUID=$(api GET /projects | jq -r --arg p "$PROJECT_NAME" '(map(select(.name==$p))[0] // .[0]).uuid')
-            BODY=$(jq -n --arg s "$SERVER_UUID" --arg p "$PROJECT_UUID" \
+            # Server có nhiều destination: lấy destination phổ biến nhất của các app hiện có
+            DEST_UUID=""
+            for u in $(api GET /applications | jq -r '.[].uuid'); do
+              api GET "/applications/$u" | jq -r '.destination.uuid // empty'
+            done | sort | uniq -c | sort -rn | tee /tmp/dest.txt
+            DEST_UUID=$(head -1 /tmp/dest.txt | awk '{print $2}')
+            [ -n "$DEST_UUID" ] || { echo "Không tìm được destination_uuid"; exit 1; }
+            echo "Dùng destination $DEST_UUID"
+            BODY=$(jq -n --arg s "$SERVER_UUID" --arg p "$PROJECT_UUID" --arg dst "$DEST_UUID" \
               --arg r "https://github.com/$REPO" --arg n "$APP_NAME" --arg d "$DOMAIN" '{
                 project_uuid:$p, server_uuid:$s, environment_name:"production",
-                git_repository:$r, git_branch:"main",
+                destination_uuid:$dst, git_repository:$r, git_branch:"main",
                 build_pack:"dockerfile", dockerfile_location:"/Dockerfile",
                 ports_exposes:"8765", name:$n, domains:$d, instant_deploy:false }')
             APP_UUID=$(api POST /applications/public "$BODY" | jq -r '.uuid')
