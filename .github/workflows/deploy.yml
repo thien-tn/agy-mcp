@@ -70,7 +70,7 @@ jobs:
           fi
 
           echo "Deploy $APP_UUID"
-          api GET "/deploy?uuid=$APP_UUID&force=false" | jq -c .
+          api POST "/deploy?uuid=$APP_UUID&force=false" | jq -c .
 
       - name: Health check
         run: |
