@@ -25,10 +25,14 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          api() { # method path [json]
-            curl -fsS -X "$1" "$COOLIFY_URL/api/v1$2" \
+          api() { # method path [json] ; in thân lỗi nếu có
+            local out code
+            out=$(mktemp)
+            code=$(curl -sS -o "$out" -w '%{http_code}' -X "$1" "$COOLIFY_URL/api/v1$2" \
               -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-              ${3:+-d "$3"}
+              ${3:+-d "$3"})
+            if [ "$code" -ge 400 ]; then echo "HTTP $code $1 $2: $(cat "$out")" >&2; return 1; fi
+            cat "$out"
           }
           [ -n "$TOKEN" ] || { echo "Thiếu secret CITOKENCOMMON"; exit 1; }
 
@@ -38,16 +42,13 @@ jobs:
             echo "App chưa có -> tạo mới"
             SERVER_UUID=$(api GET /servers | jq -r '.[0].uuid')
             PROJECT_UUID=$(api GET /projects | jq -r --arg p "$PROJECT_NAME" '(map(select(.name==$p))[0] // .[0]).uuid')
-            GH_APP_UUID=$(api GET /github-apps | jq -r '.[0].uuid // empty')
-            [ -n "$GH_APP_UUID" ] || { echo "Coolify chưa có GitHub App source (cần cho repo private)"; exit 1; }
-
-            BODY=$(jq -n --arg s "$SERVER_UUID" --arg p "$PROJECT_UUID" --arg g "$GH_APP_UUID" \
-              --arg r "$REPO" --arg n "$APP_NAME" --arg d "$DOMAIN" '{
+            BODY=$(jq -n --arg s "$SERVER_UUID" --arg p "$PROJECT_UUID" \
+              --arg r "https://github.com/$REPO" --arg n "$APP_NAME" --arg d "$DOMAIN" '{
                 project_uuid:$p, server_uuid:$s, environment_name:"production",
-                github_app_uuid:$g, git_repository:$r, git_branch:"main",
+                git_repository:$r, git_branch:"main",
                 build_pack:"dockerfile", dockerfile_location:"/Dockerfile",
                 ports_exposes:"8765", name:$n, domains:$d, instant_deploy:false }')
-            APP_UUID=$(api POST /applications/private-github-app "$BODY" | jq -r '.uuid')
+            APP_UUID=$(api POST /applications/public "$BODY" | jq -r '.uuid')
             echo "Đã tạo app $APP_UUID"
 
             # MCP_TOKEN sinh ngẫu nhiên, không in ra log; xem trong Coolify > Environment Variables
