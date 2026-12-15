@@ -1,0 +1,71 @@
+name: Deploy to Coolify
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: coolify-deploy
+  cancel-in-progress: false
+
+env:
+  COOLIFY_URL: ${{ secrets.COOLIFY_URL || 'https://vps.erabi.net' }}
+  APP_NAME: agy-mcp
+  DOMAIN: https://agy.erabi.net
+  PROJECT_NAME: ${{ vars.COOLIFY_PROJECT || '9Router Server' }}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create app if missing, then deploy
+        env:
+          TOKEN: ${{ secrets.COOLIFY_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          api() { # method path [json]
+            curl -fsS -X "$1" "$COOLIFY_URL/api/v1$2" \
+              -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+              ${3:+-d "$3"}
+          }
+          [ -n "$TOKEN" ] || { echo "Thiếu secret COOLIFY_TOKEN"; exit 1; }
+
+          APP_UUID=$(api GET /applications | jq -r --arg n "$APP_NAME" '.[] | select(.name==$n) | .uuid' | head -1)
+
+          if [ -z "$APP_UUID" ]; then
+            echo "App chưa có -> tạo mới"
+            SERVER_UUID=$(api GET /servers | jq -r '.[0].uuid')
+            PROJECT_UUID=$(api GET /projects | jq -r --arg p "$PROJECT_NAME" '(map(select(.name==$p))[0] // .[0]).uuid')
+            GH_APP_UUID=$(api GET /github-apps | jq -r '.[0].uuid // empty')
+            [ -n "$GH_APP_UUID" ] || { echo "Coolify chưa có GitHub App source (cần cho repo private)"; exit 1; }
+
+            BODY=$(jq -n --arg s "$SERVER_UUID" --arg p "$PROJECT_UUID" --arg g "$GH_APP_UUID" \
+              --arg r "$REPO" --arg n "$APP_NAME" --arg d "$DOMAIN" '{
+                project_uuid:$p, server_uuid:$s, environment_name:"production",
+                github_app_uuid:$g, git_repository:$r, git_branch:"main",
+                build_pack:"dockerfile", dockerfile_location:"/Dockerfile",
+                ports_exposes:"8765", name:$n, domains:$d, instant_deploy:false }')
+            APP_UUID=$(api POST /applications/private-github-app "$BODY" | jq -r '.uuid')
+            echo "Đã tạo app $APP_UUID"
+
+            # MCP_TOKEN sinh ngẫu nhiên, không in ra log; xem trong Coolify > Environment Variables
+            MCP_TOKEN=$(openssl rand -hex 32)
+            api POST "/applications/$APP_UUID/envs" \
+              "$(jq -n --arg v "$MCP_TOKEN" '{key:"MCP_TOKEN",value:$v,is_preview:false}')" >/dev/null
+            for m in /root/.gemini /workspace; do
+              api POST "/applications/$APP_UUID/storages" \
+                "$(jq -n --arg n "agy-$(echo $m | tr -c 'a-z0-9' '-')" --arg m "$m" '{type:"persistent",name:$n,mount_path:$m}')" >/dev/null
+            done
+          fi
+
+          echo "Deploy $APP_UUID"
+          api GET "/deploy?uuid=$APP_UUID&force=false" | jq -c .
+
+      - name: Health check
+        run: |
+          for i in $(seq 1 30); do
+            curl -fsS "$DOMAIN/health" && exit 0 || sleep 10
+          done
+          echo "Chưa thấy /health sau 5 phút (kiểm tra log deploy trong Coolify)"; exit 1
