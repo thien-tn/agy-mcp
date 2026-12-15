@@ -177,7 +177,7 @@ pre{background:#111;color:#ddd;padding:.8rem;overflow:auto;white-space:pre-wrap;
 const k=new URLSearchParams(location.search).get('key')||'';
 const q='?key='+encodeURIComponent(k);
 const $=id=>document.getElementById(id);
-async function api(path,body){const r=await fetch(path+q,body?{method:'POST',body}:{});return r.json();}
+async function api(path,body){const r=await fetch(path+q,body!==undefined?{method:'POST',body}:{});if(!r.ok)throw new Error(path+' → HTTP '+r.status);return r.json();}
 async function refresh(){
   const s=await api('/admin/state');
   $('st').innerHTML=s.logged_in?'<span class=ok>ĐÃ đăng nhập</span>':'<span class=no>CHƯA đăng nhập</span>';
@@ -185,8 +185,8 @@ async function refresh(){
   if(s.url){$('linkbox').style.display='block';$('link').href=s.url;$('link').textContent=s.url;}
   $('codebox').style.display=(s.running&&s.url)?'block':'none';
 }
-$('start').onclick=async()=>{await api('/admin/start','');setTimeout(refresh,1500);};
-$('send').onclick=async()=>{await api('/admin/code',$('code').value);$('code').value='';setTimeout(refresh,2000);};
+$('start').onclick=async()=>{try{await api('/admin/start','');}catch(e){$('out').textContent=String(e);return;}setTimeout(refresh,1500);};
+$('send').onclick=async()=>{try{await api('/admin/code',$('code').value);}catch(e){$('out').textContent=String(e);return;}$('code').value='';setTimeout(refresh,2000);};
 refresh();setInterval(refresh,3000);
 </script>"""
 
