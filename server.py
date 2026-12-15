@@ -214,7 +214,8 @@ const q='?key='+encodeURIComponent(k);
 const $=id=>document.getElementById(id);
 let cur='';
 async function api(path,extra,body){
-  const r=await fetch(path+q+(extra||''),body!==undefined?{method:'POST',body}:{});
+  const post=path!=='/admin/state';
+  const r=await fetch(path+q+(extra||''),post?{method:'POST',body:body||''}:{});
   if(!r.ok)throw new Error(path+' -> HTTP '+r.status);return r.json();}
 async function refresh(){
   const s=await api('/admin/state');
