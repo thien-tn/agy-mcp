@@ -95,12 +95,29 @@ def agy_status() -> str:
 
 
 # ---------------- Trang /admin: đăng nhập agy bằng trình duyệt ----------------
+import secrets
+import time
+
 ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07")
-_login = {"proc": None, "buf": ""}
 _lock = threading.Lock()
+_cur = {"s": None}
+_status_cache = {"t": 0.0, "v": False}
 
 
-def _reader(fd):
+class LoginSession:
+    """Mỗi lần bấm 'bắt đầu' = 1 phiên riêng (PKCE verifier nằm trong tiến trình agy)."""
+
+    def __init__(self):
+        self.sid = secrets.token_hex(4)
+        self.buf = ""
+        self.proc = None
+        self.fd = None
+
+    def running(self):
+        return bool(self.proc and self.proc.poll() is None)
+
+
+def _reader(sess, fd):
     while True:
         try:
             data = os.read(fd, 4096)
@@ -109,53 +126,68 @@ def _reader(fd):
         if not data:
             break
         txt = ANSI.sub("", data.decode(errors="replace")).replace("\r", "")
-        _login["buf"] = (_login["buf"] + txt)[-8000:]
+        sess.buf = (sess.buf + txt)[-8000:]  # chỉ ghi vào buf của CHÍNH phiên này
 
 
-def login_start():
+def login_start(force=False):
     with _lock:
-        old = _login["proc"]
-        if old and old.poll() is None:
+        cur = _cur["s"]
+        if cur and cur.running() and not force:
+            return cur.sid  # đang chờ mã: giữ nguyên link, không tạo link mới
+        if cur and cur.running():
             try:
-                os.killpg(old.pid, signal.SIGTERM)
+                os.killpg(cur.proc.pid, signal.SIGTERM)
             except OSError:
                 pass
+        sess = LoginSession()
         master, slave = pty.openpty()
-        # terminal rất rộng để URL dài không bị ngắt dòng
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 50, 1000, 0, 0))
-        _login["buf"] = ""
-        _login["proc"] = subprocess.Popen(
+        sess.proc = subprocess.Popen(
             [AGY_BIN, "login", "--no-browser"], stdin=slave, stdout=slave,
             stderr=slave, close_fds=True, start_new_session=True,
         )
         os.close(slave)
-        _login["fd"] = master
-        threading.Thread(target=_reader, args=(master,), daemon=True).start()
+        sess.fd = master
+        _cur["s"] = sess
+        _status_cache["t"] = 0.0
+        threading.Thread(target=_reader, args=(sess, master), daemon=True).start()
+        return sess.sid
 
 
-def login_code(code):
-    fd = _login.get("fd")
-    proc = _login["proc"]
-    if not fd or not proc or proc.poll() is not None:
+def login_code(code, sid):
+    sess = _cur["s"]
+    if not sess or not sess.running():
+        return "no_session"
+    if sid != sess.sid:
+        return "stale"  # mã lấy từ link của phiên cũ
+    os.write(sess.fd, (code.strip() + "\n").encode())
+    return "ok"
+
+
+def _logged_in():
+    # tránh gọi `agy login --status` liên tục khi đang đăng nhập dở
+    sess = _cur["s"]
+    if sess and sess.running():
         return False
-    os.write(fd, (code.strip() + "\n").encode())
-    return True
+    if time.time() - _status_cache["t"] > 10:
+        try:
+            _status_cache["v"] = _run([AGY_BIN, "login", "--status"], None, 30).returncode == 0
+        except Exception:
+            _status_cache["v"] = False
+        _status_cache["t"] = time.time()
+    return _status_cache["v"]
 
 
 def login_state():
-    proc = _login["proc"]
-    buf = _login["buf"]
+    sess = _cur["s"]
+    buf = sess.buf if sess else ""
     m = re.search(r"https?://\S+", buf)
-    try:
-        st = _run([AGY_BIN, "login", "--status"], None, 30)
-        logged_in = st.returncode == 0
-    except Exception:
-        logged_in = False
     return {
-        "running": bool(proc and proc.poll() is None),
+        "sid": sess.sid if sess else "",
+        "running": bool(sess and sess.running()),
         "url": m.group(0) if m else "",
         "output": buf[-2000:],
-        "logged_in": logged_in,
+        "logged_in": _logged_in(),
     }
 
 
@@ -164,29 +196,46 @@ ADMIN_HTML = """<!doctype html><meta charset=utf-8>
 <title>agy login</title>
 <style>body{font:16px system-ui;max-width:640px;margin:2rem auto;padding:0 1rem}
 button,input{font:inherit;padding:.6rem .9rem;margin:.3rem 0}input{width:100%;box-sizing:border-box}
-pre{background:#111;color:#ddd;padding:.8rem;overflow:auto;white-space:pre-wrap;word-break:break-all}
-.ok{color:#0a0}.no{color:#c00}</style>
+pre{background:#111;color:#ddd;padding:.8rem;overflow:auto;white-space:pre-wrap;word-break:break-all;max-height:14rem}
+.ok{color:#0a0}.no{color:#c00}.warn{background:#fff3cd;padding:.5rem;border-radius:6px}</style>
 <h2>Đăng nhập Antigravity (agy)</h2>
-<p>Trạng thái: <b id=st>...</b></p>
+<p>Trạng thái: <b id=st>...</b> · Phiên: <code id=sid>-</code></p>
 <button id=start>1. Bắt đầu đăng nhập</button>
-<p id=linkbox style="display:none">2. Mở link, đăng nhập Google, copy mã: <br><a id=link target=_blank rel=noopener></a></p>
+<button id=redo style="display:none">Làm lại (tạo link mới)</button>
+<p id=linkbox style="display:none">2. Mở <b>link này</b>, đăng nhập Google, copy mã: <br><a id=link target=_blank rel=noopener></a></p>
 <div id=codebox style="display:none">3. Dán mã xác thực:
-<input id=code autocomplete=off><button id=send>Gửi mã</button></div>
+<input id=code autocomplete=off><button id=send>Gửi mã</button>
+<p class=warn>Chỉ dùng mã lấy từ link ở trên (phiên <b id=sid2></b>). Bấm "Làm lại" sẽ tạo link mới và link cũ hết hiệu lực.</p></div>
+<p id=msg></p>
 <p>Log:</p><pre id=out></pre>
 <script>
 const k=new URLSearchParams(location.search).get('key')||'';
 const q='?key='+encodeURIComponent(k);
 const $=id=>document.getElementById(id);
-async function api(path,body){const r=await fetch(path+q,body!==undefined?{method:'POST',body}:{});if(!r.ok)throw new Error(path+' → HTTP '+r.status);return r.json();}
+let cur='';
+async function api(path,extra,body){
+  const r=await fetch(path+q+(extra||''),body!==undefined?{method:'POST',body}:{});
+  if(!r.ok)throw new Error(path+' -> HTTP '+r.status);return r.json();}
 async function refresh(){
   const s=await api('/admin/state');
-  $('st').innerHTML=s.logged_in?'<span class=ok>ĐÃ đăng nhập</span>':'<span class=no>CHƯA đăng nhập</span>';
+  cur=s.sid;
+  $('st').innerHTML=s.logged_in?'<span class=ok>ĐÃ đăng nhập</span>':(s.running?'đang chờ mã':'<span class=no>CHƯA đăng nhập</span>');
+  $('sid').textContent=s.sid||'-';$('sid2').textContent=s.sid||'-';
   $('out').textContent=s.output||'';
-  if(s.url){$('linkbox').style.display='block';$('link').href=s.url;$('link').textContent=s.url;}
-  $('codebox').style.display=(s.running&&s.url)?'block':'none';
+  $('start').disabled=s.running;
+  $('redo').style.display=s.running?'inline-block':'none';
+  const show=s.running&&s.url;
+  $('linkbox').style.display=show?'block':'none';
+  if(show){$('link').href=s.url;$('link').textContent=s.url;}
+  $('codebox').style.display=show?'block':'none';
 }
-$('start').onclick=async()=>{try{await api('/admin/start','');}catch(e){$('out').textContent=String(e);return;}setTimeout(refresh,1500);};
-$('send').onclick=async()=>{try{await api('/admin/code',$('code').value);}catch(e){$('out').textContent=String(e);return;}$('code').value='';setTimeout(refresh,2000);};
+$('start').onclick=async()=>{$('start').disabled=true;try{await api('/admin/start');}catch(e){$('msg').textContent=String(e);return;}setTimeout(refresh,1500);};
+$('redo').onclick=async()=>{try{await api('/admin/start','&force=1','');}catch(e){$('msg').textContent=String(e);return;}$('code').value='';$('msg').textContent='Đã tạo link MỚI - hãy mở lại link bên trên.';setTimeout(refresh,1500);};
+$('send').onclick=async()=>{
+  try{const r=await api('/admin/code','&sid='+encodeURIComponent(cur),$('code').value);
+    $('msg').textContent=r.result==='ok'?'Đã gửi mã, đang xác thực...':(r.result==='stale'?'Mã thuộc link CŨ. Mở link hiện tại rồi lấy mã mới.':'Chưa có phiên đăng nhập đang chạy.');
+  }catch(e){$('msg').textContent=String(e);return;}
+  $('code').value='';setTimeout(refresh,2500);};
 refresh();setInterval(refresh,3000);
 </script>"""
 
@@ -210,16 +259,18 @@ async def _respond(send, status, body, ctype="application/json"):
 
 async def handle_admin(scope, receive, send):
     path, method = scope["path"], scope["method"]
+    qs = parse_qs(scope.get("query_string", b"").decode())
     if path == "/admin":
         return await _respond(send, 200, ADMIN_HTML, "text/html")
     if path == "/admin/state":
         return await _respond(send, 200, login_state())
     if path == "/admin/start" and method == "POST":
-        login_start()
-        return await _respond(send, 200, {"ok": True})
+        sid = login_start(force=qs.get("force", [""])[0] == "1")
+        return await _respond(send, 200, {"ok": True, "sid": sid})
     if path == "/admin/code" and method == "POST":
         code = (await _read_body(receive)).decode()
-        return await _respond(send, 200, {"ok": login_code(code)})
+        res = login_code(code, qs.get("sid", [""])[0])
+        return await _respond(send, 200, {"result": res})
     return await _respond(send, 404, {"error": "not found"})
 
 
