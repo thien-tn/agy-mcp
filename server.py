@@ -297,6 +297,18 @@ async def handle_admin(scope, receive, send):
 
 
 @mcp.tool()
+def agy_models() -> str:
+    """Liệt kê các model agy đang dùng được (agy models). Dùng slug này cho tham số model của agy_ask."""
+    try:
+        r = _run([AGY_BIN, "models"], None, 60)
+    except FileNotFoundError:
+        return f"ERROR: không tìm thấy '{AGY_BIN}'"
+    except subprocess.TimeoutExpired:
+        return "ERROR: timeout"
+    return (r.stdout.strip() or r.stderr.strip()) or f"exit={r.returncode}"
+
+
+@mcp.tool()
 def agy_usage() -> str:
     """Xem quota/mức dùng còn lại của tài khoản agy (agy usage)."""
     try:
