@@ -20,3 +20,6 @@ Connector claude.ai (không gắn được header): `https://<domain>/mcp?key=<M
 ## Lưu ý ToS (Google Antigravity, mục 6)
 Chỉ dùng để giao tác vụ trọn gói cho agy, một người dùng.
 Không biến thành proxy model, không dùng chung tài khoản.
+
+## Đăng nhập agy bằng trình duyệt
+Mở `https://<domain>/admin?key=<MCP_TOKEN>` → "Bắt đầu đăng nhập" → mở link, đăng nhập Google, dán mã → "Gửi mã".
