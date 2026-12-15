@@ -21,7 +21,7 @@ jobs:
     steps:
       - name: Create app if missing, then deploy
         env:
-          TOKEN: ${{ secrets.COOLIFY_TOKEN }}
+          TOKEN: ${{ secrets.CITOKENCOMMON }}
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
@@ -30,7 +30,7 @@ jobs:
               -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
               ${3:+-d "$3"}
           }
-          [ -n "$TOKEN" ] || { echo "Thiếu secret COOLIFY_TOKEN"; exit 1; }
+          [ -n "$TOKEN" ] || { echo "Thiếu secret CITOKENCOMMON"; exit 1; }
 
           APP_UUID=$(api GET /applications | jq -r --arg n "$APP_NAME" '.[] | select(.name==$n) | .uuid' | head -1)
 
