@@ -3,9 +3,11 @@
 Tool: agy_ask(prompt, model?, effort?, cwd?, timeout_sec?)
 Transport: streamable-http (mặc định, cần MCP_TOKEN) hoặc stdio (MCP_TRANSPORT=stdio).
 """
+import hmac
 import json
 import os
 import subprocess
+from urllib.parse import parse_qs
 
 from mcp.server.fastmcp import FastMCP
 
@@ -91,7 +93,10 @@ def _asgi_with_auth():
     async def guarded(scope, receive, send):
         if scope["type"] == "http" and scope["path"] != "/health":
             hdrs = dict(scope["headers"])
-            if hdrs.get(b"authorization", b"").decode() != f"Bearer {TOKEN}":
+            bearer = hdrs.get(b"authorization", b"").decode()
+            key = parse_qs(scope.get("query_string", b"").decode()).get("key", [""])[0]
+            ok = hmac.compare_digest(bearer, f"Bearer {TOKEN}") or hmac.compare_digest(key, TOKEN)
+            if not ok:
                 await send({"type": "http.response.start", "status": 401,
                             "headers": [(b"content-type", b"text/plain")]})
                 await send({"type": "http.response.body", "body": b"unauthorized"})

@@ -15,6 +15,7 @@ Restart container rồi gọi `agy_status` để chắc token còn sống.
 
 ## Kết nối từ Claude
 URL: `https://<domain>/mcp`, header `Authorization: Bearer <MCP_TOKEN>`.
+Connector claude.ai (không gắn được header): `https://<domain>/mcp?key=<MCP_TOKEN>`.
 
 ## Lưu ý ToS (Google Antigravity, mục 6)
 Chỉ dùng để giao tác vụ trọn gói cho agy, một người dùng.
