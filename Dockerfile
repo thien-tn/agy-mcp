@@ -10,7 +10,6 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY server.py .
-COPY admin.html* ./
 # Mount volume: /root/.gemini (token, settings) và /workspace
 VOLUME ["/root/.gemini", "/workspace"]
 EXPOSE 8765
