@@ -605,6 +605,38 @@ def agy_usage() -> str:
     return (r.stdout.strip() or r.stderr.strip()) or f"exit={r.returncode}"
 
 
+# ---- MCP prompts: hiện như lệnh "/" trong Claude ----
+@mcp.prompt(name="agy_ask", description="Hỏi nhanh agy (chọn model/effort)")
+def p_ask(prompt: str, model: str = "gemini-4-neon-high") -> str:
+    return (f"Gọi tool agy_ask với model=\"{model}\" và prompt sau, "
+            f"rồi trả nguyên kết quả cho tôi:\n\n{prompt}")
+
+
+@mcp.prompt(name="agy_job", description="Giao việc dài cho agy chạy nền, tự lấy kết quả")
+def p_job(prompt: str, model: str = "gemini-4-neon-high") -> str:
+    return (f"Gọi agy_start với model=\"{model}\" và prompt sau, lấy job_id, "
+            f"rồi gọi agy_result định kỳ cho đến khi DONE (đọc hết các trang), "
+            f"sau đó trình bày kết quả:\n\n{prompt}")
+
+
+@mcp.prompt(name="agy_review", description="Nhờ agy review code hoặc văn bản")
+def p_review(content: str, focus: str = "lỗi, bảo mật, cải thiện") -> str:
+    return (f"Gọi agy_start (model=\"gemini-4-neon-high\") nhờ agy review nội dung dưới đây, "
+            f"tập trung vào: {focus}. Lấy kết quả bằng agy_result rồi tóm tắt cho tôi:\n\n{content}")
+
+
+@mcp.prompt(name="agy_design", description="Nhờ agy thiết kế UI (trả về HTML)")
+def p_design(brief: str) -> str:
+    return (f"Gọi agy_start (model=\"gemini-4-neon-high\") nhờ agy thiết kế giao diện "
+            f"một file HTML (CSS/JS inline, mobile-first) theo yêu cầu sau, "
+            f"rồi lấy kết quả bằng agy_result:\n\n{brief}")
+
+
+@mcp.prompt(name="agy_usage", description="Xem quota và tài khoản agy đang đăng nhập")
+def p_usage() -> str:
+    return "Gọi agy_status và agy_usage, rồi tóm tắt: tài khoản, quota từng nhóm, thời điểm reset."
+
+
 def _asgi_with_auth():
     app = mcp.streamable_http_app()
 
